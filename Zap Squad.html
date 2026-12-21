@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Zap Squad</title>
+<meta name="claude:search" content="Camera laser tag for up to four friends. Each player wears a bright colour, aims the phone and taps Fire to score hits. Health bar, ammo and room codes.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Bungee&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f0ff;--ink:#1b1448;--card:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1b1448;--ink:#f3f0ff;--card:#2b2266;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#1b1448;--ink:#f3f0ff;--card:#2b2266;color-scheme:dark}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1{font:48px/1 Bungee,Impact,sans-serif;margin:0}
+[hidden]{display:none!important}
+#menu{max-width:420px;margin:auto;padding:24px;display:grid;gap:16px}
+input,button{font:600 17px system-ui,sans-serif;border:0;border-radius:12px;padding:14px;color:var(--ink);background:var(--card)}
+.row{display:flex;gap:10px}.row button{flex:1;color:#fff;border:4px solid transparent}
+.row button[aria-pressed=true]{border-color:var(--ink)}
+.go{background:var(--ink);color:var(--bg)}
+#game{position:relative;height:100%;overflow:hidden;background:#000;color:#fff}
+video{width:100%;height:100%;object-fit:cover}
+#aim{position:absolute;left:50%;top:50%;width:90px;height:90px;margin:-45px;border:5px solid #fff;border-radius:50%}
+#aim:after{content:"";position:absolute;inset:36px;border-radius:50%;background:currentColor}
+#top,#bot{position:absolute;left:12px;right:12px;text-shadow:0 1px 4px #000}
+#top{top:12px}#bot{bottom:16px;display:grid;gap:10px;justify-items:center}
+#bar{height:16px;border-radius:8px;background:#0008;overflow:hidden}#hp{height:100%;width:100%}
+#fire{width:120px;height:120px;border-radius:50%;background:#ff3b4e;color:#fff;font:22px Bungee,Impact,sans-serif;touch-action:manipulation}
+#out{position:absolute;inset:0;background:#000c;display:grid;place-content:center;gap:16px;text-align:center}
+</style>
+</head>
+<body>
+<main id="menu">
+  <h1>Zap Squad</h1>
+  <div>Stick bright paper in your colour on your chest. Aim at a friend’s colour and tap Fire.</div>
+  <div>Your colour (one per player)</div>
+  <div class="row" id="colors"></div>
+  <input id="code" placeholder="Room code (same for all friends)" maxlength="12">
+  <button class="go" id="start">Start game</button>
+  <div id="err" role="alert"></div>
+</main>
+<section id="game" hidden>
+  <video id="cam" autoplay playsinline muted></video>
+  <div id="aim"></div>
+  <div id="top"><div id="bar"><div id="hp"></div></div><div id="info"></div><div id="msg" aria-live="polite"></div></div>
+  <div id="bot"><button id="fire">Fire</button><button id="ouch">I got hit</button></div>
+  <div id="out" hidden><h1>You’re out</h1><button id="again">Play again</button></div>
+</section>
+<script>
+const C={red:'#e8263c',blue:'#1673e6',green:'#17a34a',yellow:'#d9a300'};
+const $=id=>document.getElementById(id);
+let me='red',hp=100,ammo=8,last=0,room=null,audio,seen={},others=0,hits={red:0,blue:0,green:0,yellow:0};
+for(const k in C){const b=document.createElement('button');b.textContent=k;b.style.background=C[k];b.setAttribute('aria-pressed',k===me);
+  b.onclick=()=>{me=k;[...$('colors').children].forEach(x=>x.setAttribute('aria-pressed',x===b))};$('colors').append(b)}
+function beep(f){try{const o=audio.createOscillator(),g=audio.createGain();o.type='square';o.frequency.value=f;g.gain.value=.08;o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+.12)}catch(e){}}
+function say(t){$('msg').textContent=t}
+function draw(){
+  $('hp').style.width=hp+'%';$('hp').style.background=C[me];
+  $('info').textContent=`Health ${hp} · Ammo ${ammo} · `+(others?`${others} friend(s) connected`:'No friends connected');
+  $('ouch').hidden=others>0;$('out').hidden=hp>0;
+}
+function hurt(n){hp=Math.max(0,hp-n*10);beep(150);navigator.vibrate&&navigator.vibrate(200);say('You were hit');draw()}
+const small=document.createElement('canvas');small.width=small.height=20;
+const ctx=small.getContext('2d',{willReadFrequently:true});
+function look(){
+  const v=$('cam');if(!v.videoWidth)return null;
+  const s=Math.min(v.videoWidth,v.videoHeight)*.1;
+  ctx.drawImage(v,(v.videoWidth-s)/2,(v.videoHeight-s)/2,s,s,0,0,20,20);
+  const d=ctx.getImageData(0,0,20,20).data,n={red:0,blue:0,green:0,yellow:0};
+  for(let i=0;i<d.length;i+=4){
+    const r=d[i],g=d[i+1],b=d[i+2],max=Math.max(r,g,b),diff=max-Math.min(r,g,b);
+    if(max<70||diff/max<.55)continue;
+    let h=max===r?(g-b)/diff:max===g?2+(b-r)/diff:4+(r-g)/diff;h=(h*60+360)%360;
+    if(h<12||h>345)n.red++;else if(h>40&&h<68)n.yellow++;else if(h>85&&h<165)n.green++;else if(h>195&&h<250)n.blue++;
+  }
+  return Object.keys(n).find(k=>n[k]>140)||null;
+}
+setInterval(()=>{if(!$('game').hidden){const c=look();$('aim').style.borderColor=c?C[c]:'#fff'}},200);
+$('fire').onclick=()=>{
+  if(hp<=0||!ammo||Date.now()-last<400)return;
+  last=Date.now();ammo--;beep(880);
+  const c=look();
+  if(c&&c!==me){hits[c]++;say('You hit '+c+'!');room&&room.presence({h:{...hits}}).catch(()=>{})}else say('Missed');
+  if(!ammo){say('Reloading…');setTimeout(()=>{ammo=8;say('Ready');draw()},2000)}
+  draw();
+};
+$('ouch').onclick=()=>hurt(1);
+$('again').onclick=()=>{hp=100;ammo=8;say('Ready');draw()};
+async function connect(code){
+  try{
+    const lobby=window.claude&&await claude.use('room');if(!lobby)return;
+    room=await lobby.join('zap-'+(code.toLowerCase().replace(/[^a-z0-9]/g,'')||'squad'));
+    await room.presence({h:{...hits}});
+    room.onPeers(({peers})=>{
+      others=0;
+      for(const p of peers){
+        if(p.sameTab||!p.presence.h)continue;
+        others++;
+        const n=Number(p.presence.h[me])||0,old=seen[p.peer];
+        seen[p.peer]=n;
+        if(old!==undefined&&n>old&&hp>0)hurt(Math.min(n-old,10));
+      }
+      draw();
+    },()=>{others=0;draw()});
+  }catch(e){say('Live sync unavailable. Tap “I got hit” instead.')}
+}
+$('start').onclick=async()=>{
+  try{audio=new AudioContext()}catch(e){}
+  try{$('cam').srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}})}
+  catch(e){$('err').textContent='Camera is blocked. Open this link in Chrome and allow camera access.';return}
+  $('menu').hidden=true;$('game').hidden=false;draw();connect($('code').value);
+};
+</script>
+</body>
+</html>
